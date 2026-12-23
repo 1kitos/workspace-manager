@@ -5,45 +5,49 @@ const VIEW_ID = 'workspaceManager.projects';
 
 // ─── Ativação ────────────────────────────────────────────────
 
+let currentView; // vista aberta, para a redesenhar
+
 function activate(context) {
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider(VIEW_ID, { resolveWebviewView })
+    vscode.window.registerWebviewViewProvider(VIEW_ID, { resolveWebviewView }),
+    // Cada alteração às pastas do workspace volta a sincronizar
+    vscode.workspace.onDidChangeWorkspaceFolders(update)
   );
-}
 
-// ─── Vista ───────────────────────────────────────────────────
-
-function resolveWebviewView(view) {
-  view.webview.options = { enableScripts: true };
-
-  const refresh = async () => {
-    view.webview.html = renderHtml(await listProjects());
-  };
-
-  // Redesenha quando as pastas do workspace ou de Repos mudam
-  const listeners = [vscode.workspace.onDidChangeWorkspaceFolders(refresh)];
+  // Vigia a pasta Repos: clonar ou apagar um projeto atualiza o workspace
   const repos = findReposFolder();
   if (repos) {
     const watcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(repos, '*')
     );
-    watcher.onDidCreate(refresh);
-    watcher.onDidDelete(refresh);
-    listeners.push(watcher);
+    watcher.onDidCreate(update);
+    watcher.onDidDelete(update);
+    context.subscriptions.push(watcher);
   }
-  view.onDidDispose(() => listeners.forEach(l => l.dispose()));
 
-  view.webview.onDidReceiveMessage(async msg => {
-    if (msg.action === 'refresh') return refresh();
+  update(); // apanha os projetos que já lá estavam
+}
 
-    // Procura o projeto pelo nome da pasta em disco
-    const project = (await listProjects()).find(p => p.dir === msg.dir);
-    if (!project) return;
+async function update() {
+  try {
+    await syncWorkspace();
+    await refresh();
+  } catch (err) {
+    console.error('Workspace Manager:', err);
+  }
+}
 
-    if (msg.action === 'name') await setName(project);
-    if (msg.action === 'remove') removeFromWorkspace(project);
-  });
+// ─── Vista ───────────────────────────────────────────────────
 
+async function refresh() {
+  if (currentView) currentView.webview.html = renderHtml(await listProjects());
+}
+
+function resolveWebviewView(view) {
+  currentView = view;
+  view.webview.options = { enableScripts: true };
+  view.onDidDispose(() => { currentView = undefined; });
+  view.webview.onDidReceiveMessage(msg => rename(msg.dir, msg.name));
   refresh();
 }
 
@@ -76,51 +80,64 @@ async function listProjects() {
 
 // ─── Alterar o workspace ─────────────────────────────────────
 
-// Muda o nome no workspace (a pasta em disco fica igual)
-async function setName(project) {
-  const current = project.root ? project.root.name : project.dir;
-
-  const name = await vscode.window.showInputBox({
-    prompt: `Nome de "${project.dir}" no workspace`,
-    value: current,
-    ignoreFocusOut: true,
-    validateInput: text => {
-      const value = text.trim();
-      if (!value) return 'Não pode ficar vazio';
-      const taken = workspaceFolders().some(f => f !== project.root && f.name === value);
-      return taken ? 'Já existe uma pasta com esse nome' : null;
-    }
-  });
-  if (name === undefined) return;
-
-  // Se já é root, substitui-a; se não é, acrescenta no fim
-  const index = project.root ? project.root.index : workspaceFolders().length;
-  const ok = vscode.workspace.updateWorkspaceFolders(
-    index,
-    project.root ? 1 : 0,
-    { uri: project.uri, name: name.trim() }
-  );
-  if (!ok) vscode.window.showErrorMessage('Não foi possível atualizar o workspace.');
+// Nome livre: se "api" já existir, fica "api (2)"
+function freeName(name, taken) {
+  let result = name;
+  for (let n = 2; taken.has(result); n++) result = `${name} (${n})`;
+  taken.add(result);
+  return result;
 }
 
-// Tira a root do workspace (não apaga nada em disco)
-function removeFromWorkspace(project) {
-  if (project.root) vscode.workspace.updateWorkspaceFolders(project.root.index, 1);
+// Deixa as roots iguais ao que está em Repos.
+// O VS Code só aceita uma alteração de cada vez: a seguinte é feita
+// quando o onDidChangeWorkspaceFolders voltar a chamar o update.
+async function syncWorkspace() {
+  const repos = findReposFolder();
+  if (!repos) return;
+
+  const projects = await listProjects();
+
+  // 1. Acrescenta, de uma só vez, os projetos que ainda não são roots
+  const taken = new Set(workspaceFolders().map(f => f.name));
+  const missing = projects
+    .filter(p => !p.root)
+    .map(p => ({ uri: p.uri, name: freeName(p.dir, taken) }));
+
+  if (missing.length) {
+    vscode.workspace.updateWorkspaceFolders(workspaceFolders().length, 0, ...missing);
+    return;
+  }
+
+  // 2. Tira a root de um projeto que foi apagado de Repos
+  const dirs = new Set(projects.map(p => p.uri.fsPath));
+  const gone = workspaceFolders().find(f =>
+    path.relative(repos.uri.fsPath, path.dirname(f.uri.fsPath)) === '' && !dirs.has(f.uri.fsPath));
+
+  if (gone) vscode.workspace.updateWorkspaceFolders(gone.index, 1);
+}
+
+// Muda o nome no workspace (a pasta em disco fica igual)
+async function rename(dir, newName) {
+  const project = (await listProjects()).find(p => p.dir === dir);
+  const name = String(newName).trim();
+  if (!project?.root || name === project.root.name) return refresh();
+
+  if (!name || workspaceFolders().some(f => f.name === name)) {
+    vscode.window.showWarningMessage('Nome vazio ou já usado.');
+    return refresh();
+  }
+
+  vscode.workspace.updateWorkspaceFolders(project.root.index, 1, { uri: project.uri, name });
 }
 
 // ─── HTML ────────────────────────────────────────────────────
 
 function renderHtml(projects) {
-  const rows = projects.map(p => {
-    const dir = esc(p.dir);
-    const status = p.root ? `No workspace como <b>${esc(p.root.name)}</b>` : 'Só em Repos';
-    const actions = p.root
-      ? `<button data-action="name" data-dir="${dir}">Mudar nome</button>
-         <button data-action="remove" data-dir="${dir}">Tirar</button>`
-      : `<button data-action="name" data-dir="${dir}">Adicionar com nome</button>`;
-
-    return `<div class="card"><div class="dir">${dir}</div><div class="status">${status}</div>${actions}</div>`;
-  }).join('');
+  const rows = projects.map(p => `
+    <label>
+      <span>${esc(p.dir)}</span>
+      <input data-dir="${esc(p.dir)}" value="${esc(p.root ? p.root.name : p.dir)}">
+    </label>`).join('');
 
   const empty = findReposFolder()
     ? 'Não há projetos em Repos.'
@@ -132,23 +149,23 @@ function renderHtml(projects) {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
   <style>
     body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 8px; }
-    .card { border: 1px solid var(--vscode-widget-border, #444); border-radius: 4px; padding: 8px; margin-bottom: 8px; }
-    .dir { font-weight: bold; }
-    .status { opacity: 0.7; margin: 4px 0 8px; }
-    button {
-      border: 0; border-radius: 4px; cursor: pointer; padding: 4px 8px; margin-right: 4px;
-      background: var(--vscode-button-background);
-      color: var(--vscode-button-foreground);
+    label { display: block; margin-bottom: 10px; }
+    span { display: block; opacity: 0.7; margin-bottom: 2px; }
+    input {
+      box-sizing: border-box; width: 100%; padding: 4px 6px;
+      background: var(--vscode-input-background);
+      color: var(--vscode-input-foreground);
+      border: 1px solid var(--vscode-input-border, #444);
     }
   </style>
 </head>
 <body>
   ${rows || `<p>${empty}</p>`}
-  <button data-action="refresh">Atualizar</button>
   <script>
     const vscode = acquireVsCodeApi();
-    document.querySelectorAll('button').forEach(b => {
-      b.onclick = () => vscode.postMessage({ action: b.dataset.action, dir: b.dataset.dir });
+    document.querySelectorAll('input').forEach(input => {
+      // Enter ou sair do campo grava o nome
+      input.onchange = () => vscode.postMessage({ dir: input.dataset.dir, name: input.value });
     });
   </script>
 </body>
