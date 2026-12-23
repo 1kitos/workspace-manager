@@ -2,7 +2,7 @@
   "name": "workspace-manager",
   "displayName": "Workspace Manager (Local)",
   "publisher": "local",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "engines": { "vscode": "^1.100.0" },
   "main": "./extension.js",
   "activationEvents": ["onStartupFinished"],
