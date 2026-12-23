@@ -50,6 +50,16 @@ function activate(context) {
     context.subscriptions.push(watcher);
   }
 
+  context.subscriptions.push(
+    vscode.window.registerUriHandler({
+      handleUri(uri) {
+        if (uri.path === '/reload') {
+          vscode.commands.executeCommand('workbench.action.reloadWindow');
+        }
+      }
+    })
+  );
+
   update();
 }
 
