@@ -20,6 +20,8 @@ let currentView;
 let updateRunning = false;
 let updatePending = false;
 
+let messageQueue = Promise.resolve();
+
 function activate(context) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(VIEW_ID, {
@@ -111,24 +113,21 @@ async function resolveWebviewView(view) {
     }
   });
 
-  view.webview.onDidReceiveMessage(async msg => {
-    try {
-      if (msg.field === 'name') {
-        await rename(msg.dir, msg.value);
-      } else {
-        await setRule(msg.dir, msg.field, msg.value);
+  view.webview.onDidReceiveMessage(msg => {
+    messageQueue = messageQueue.then(async () => {
+      try {
+        if (msg.field === 'name') {
+          await rename(msg.dir, msg.value);
+        } else {
+          await setRule(msg.dir, msg.field, msg.value);
+        }
+      } catch (err) {
+        console.error('Workspace Manager:', err);
+        vscode.window.showErrorMessage(`Workspace Manager: ${err.message}`);
       }
 
       await refresh();
-    } catch (err) {
-      console.error('Workspace Manager message:', err);
-
-      vscode.window.showErrorMessage(
-        `Workspace Manager: ${err.message}`
-      );
-
-      await refresh();
-    }
+    });
   });
 
   await refresh();
@@ -296,14 +295,15 @@ async function setRule(dir, field, value) {
 
   const current = rules.find(r => r.folder === folder) || {
     folder,
-    group: project.dir,
-    color: 'color2'
+    group: project.dir
   };
 
   const rule = {
     ...current,
     [field]: String(value).trim()
   };
+
+  if (!rule.color) delete rule.color;
 
   const others = rules.filter(
     r => r.folder && r.folder !== folder
@@ -331,8 +331,7 @@ function renderHtml(projects) {
     const options = [
       '<option value="">Automática</option>',
       ...COLORS.map(([id, label]) =>
-        `<option value="${id}" ${
-          id === rule.color ? 'selected' : ''
+        `<option value="${id}" ${id === rule.color ? 'selected' : ''
         }>${label}</option>`
       )
     ].join('');
