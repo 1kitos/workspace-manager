@@ -1,0 +1,30 @@
+{
+  "name": "workspace-manager",
+  "displayName": "Workspace Manager (Local)",
+  "publisher": "local",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.100.0" },
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "workspaceManager", "title": "Workspace Manager", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "workspaceManager": [
+        { "type": "webview", "id": "workspaceManager.projects", "name": "Projetos" }
+      ]
+    },
+    "configuration": {
+      "title": "Workspace Manager",
+      "properties": {
+        "workspaceManager.reposFolder": {
+          "type": "string",
+          "default": "Repos",
+          "description": "Nome, no workspace, da pasta onde estão os repositórios."
+        }
+      }
+    }
+  }
+}
