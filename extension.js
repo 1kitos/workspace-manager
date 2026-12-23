@@ -331,7 +331,6 @@ function renderHtml(projects) {
 
   const rows = projects.map(p => {
     const name = p.root ? p.root.name : p.dir;
-
     const rule = rules.find(r => r.folder === name) || {};
     const dir = esc(p.dir);
 
@@ -341,41 +340,34 @@ function renderHtml(projects) {
     const options = [
       '<option value="">Automática</option>',
       ...COLORS.map(([id, label]) =>
-        `<option value="${id}" ${id === rule.color ? 'selected' : ''
+        `<option value="${id}" ${
+          id === rule.color ? 'selected' : ''
         }>${label}</option>`
       )
     ].join('');
 
     return `
-      <div class="card" style="border-left-color: ${hex}">
-        <div class="dir">${dir}</div>
+      <details data-dir="${dir}" style="border-left-color: ${hex}" open>
+        <summary>${dir}</summary>
 
-        <label>
-          <span>Nome no workspace</span>
-          <input
-            data-dir="${dir}"
-            data-field="name"
-            value="${esc(name)}">
-        </label>
+        <div class="fields">
+          <label class="name">
+            <span>Nome no workspace</span>
+            <input data-dir="${dir}" data-field="name" value="${esc(name)}">
+          </label>
 
-        <label>
-          <span>Nome da tab</span>
-          <input
-            data-dir="${dir}"
-            data-field="group"
-            value="${esc(rule.group || '')}"
-            placeholder="Sem grupo">
-        </label>
+          <label class="group">
+            <span>Nome da tab</span>
+            <input data-dir="${dir}" data-field="group"
+              value="${esc(rule.group || '')}" placeholder="Sem grupo">
+          </label>
 
-        <label>
-          <span>Cor</span>
-          <select
-            data-dir="${dir}"
-            data-field="color">
-            ${options}
-          </select>
-        </label>
-      </div>
+          <label class="color">
+            <span>Cor</span>
+            <select data-dir="${dir}" data-field="color">${options}</select>
+          </label>
+        </div>
+      </details>
     `;
   }).join('');
 
@@ -393,35 +385,44 @@ function renderHtml(projects) {
     body {
       font-family: var(--vscode-font-family);
       color: var(--vscode-foreground);
-      padding: 8px;
+      padding: 6px 8px;
     }
 
-    .card {
+    details {
       border-left: 3px solid transparent;
       padding-left: 8px;
-      margin-bottom: 16px;
+      margin-bottom: 8px;
     }
 
-    .dir {
+    summary {
       font-weight: bold;
-      margin-bottom: 6px;
+      cursor: pointer;
+      padding: 2px 0;
     }
 
-    label {
-      display: block;
-      margin-bottom: 6px;
+    .fields {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 4px;
     }
+
+    .name  { flex: 0 1 220px; }
+    .group { flex: 0 1 160px; }
+    .color { flex: 0 1 130px; }
 
     span {
       display: block;
       opacity: 0.7;
       margin-bottom: 2px;
+      font-size: 0.9em;
     }
 
     input, select {
       box-sizing: border-box;
       width: 100%;
-      padding: 4px 6px;
+      height: 26px;
+      padding: 2px 6px;
       background: var(--vscode-input-background);
       color: var(--vscode-input-foreground);
       border: 1px solid var(--vscode-input-border, #444);
@@ -434,6 +435,20 @@ function renderHtml(projects) {
 
   <script>
     const vscode = acquireVsCodeApi();
+
+    // Lembra quais os projetos fechados, mesmo depois de redesenhar.
+    const closed = new Set(vscode.getState()?.closed || []);
+
+    document.querySelectorAll('details').forEach(el => {
+      el.open = !closed.has(el.dataset.dir);
+
+      el.ontoggle = () => {
+        if (el.open) closed.delete(el.dataset.dir);
+        else closed.add(el.dataset.dir);
+
+        vscode.setState({ closed: [...closed] });
+      };
+    });
 
     document.querySelectorAll('input, select').forEach(el => {
       el.onchange = () => {
