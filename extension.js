@@ -60,7 +60,10 @@ function activate(context) {
     })
   );
 
+  openRepoTerminals().catch(err => console.error('Terminais:', err));
+
   update();
+
 }
 
 async function update() {
@@ -340,8 +343,7 @@ function renderHtml(projects) {
     const options = [
       '<option value="">Automática</option>',
       ...COLORS.map(([id, label]) =>
-        `<option value="${id}" ${
-          id === rule.color ? 'selected' : ''
+        `<option value="${id}" ${id === rule.color ? 'selected' : ''
         }>${label}</option>`
       )
     ].join('');
@@ -474,6 +476,23 @@ function esc(s) {
       "'": '&#39;'
     })[c]
   );
+}
+
+async function openRepoTerminals() {
+  // Espera que o VS Code restaure os terminais da sessão anterior.
+  await new Promise(resolve => setTimeout(resolve, 2000));
+
+  const existing = new Set(vscode.window.terminals.map(t => t.name));
+
+  for (const p of await listProjects()) {
+    const name = p.root ? p.root.name : p.dir;
+
+    if (!existing.has(name)) {
+      vscode.window.createTerminal({ name, cwd: p.uri });
+    }
+  }
+
+  await vscode.commands.executeCommand('workbench.action.terminal.focus');
 }
 
 module.exports = { activate };
